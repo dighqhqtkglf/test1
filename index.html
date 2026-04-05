@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>우리반 맞춤형 자리뽑기</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- Custom Styles for Animations -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap');
+        
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #f3f4f6;
+        }
+
+        .flip-in {
+            animation: flipIn 0.5s ease-out forwards;
+            opacity: 0;
+            transform: rotateX(-90deg);
+        }
+
+        @keyframes flipIn {
+            from {
+                opacity: 0;
+                transform: rotateX(-90deg);
+            }
+            to {
+                opacity: 1;
+                transform: rotateX(0);
+            }
+        }
+
+        .seat-card {
+            transition: all 0.2s ease-in-out;
+        }
+        
+        .seat-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+
+        /* Hide scrollbar for a cleaner look */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #c7c7cc; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #a1a1aa; 
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-blue-50 text-slate-800">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useCallback, useMemo } = React;
+
+        // --- 유틸리티: 랜덤 한국어 이름 생성기 ---
+        const generateRandomNames = (count) => {
+            const lastNames = ["김", "이", "박", "최", "정", "강", "조", "윤", "장", "임", "한", "오", "서", "신", "권", "황", "안", "송", "전", "홍"];
+            const firstNames1 = ["민", "서", "도", "윤", "지", "우", "하", "준", "수", "아", "현", "진", "영", "연", "재", "호", "율", "은", "찬", "승", "예", "시"];
+            const firstNames2 = ["준", "연", "우", "진", "민", "서", "영", "현", "지", "율", "빈", "아", "은", "호", "찬", "윤", "수", "정", "기", "환", "혁", "희"];
+            
+            const names = [];
+            for(let i=0; i<count; i++) {
+                const ln = lastNames[Math.floor(Math.random() * lastNames.length)];
+                const fn1 = firstNames1[Math.floor(Math.random() * firstNames1.length)];
+                const fn2 = firstNames2[Math.floor(Math.random() * firstNames2.length)];
+                names.push(ln + fn1 + fn2);
+            }
+            return names;
+        };
+
+        // --- 유틸리티: 배열 셔플 (Fisher-Yates) ---
+        const shuffleArray = (array) => {
+            const newArr = [...array];
+            for (let i = newArr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [newArr[i], newArr[j]] = [newArr[j], newArr[i]];
+            }
+            return newArr;
+        };
+
+        function App() {
+            // 앱 상태
+            const [step, setStep] = useState(1); // 1: 설정, 2: 명단 입력, 3: 자리 뽑기
+            
+            // 설정 상태
+            const [studentCount, setStudentCount] = useState(20);
+            const [cols, setCols] = useState(4); // 분단(열) 수
+            
+            // 데이터 상태
+            const [students, setStudents] = useState([]);
+            
+            // 자리 배치 상태
+            const [finalSeats, setFinalSeats] = useState([]);
+            const [displaySeats, setDisplaySeats] = useState([]); // 화면에 보여지는 좌석
+            const [isShuffling, setIsShuffling] = useState(false);
+            const [isRevealed, setIsRevealed] = useState(false);
+
+            // 계산된 행(줄) 수
+            const rows = useMemo(() => Math.ceil(studentCount / cols), [studentCount, cols]);
+            const totalSeats = rows * cols;
+
+            // 1단계 -> 2단계 이동
+            const handleSetupComplete = () => {
+                if (studentCount < 1 || studentCount > 100) {
+                    alert("학생 수는 1명에서 100명 사이로 설정해주세요.");
+                    return;
+                }
+                
+                // 기존 입력된 이름이 있으면 유지, 부족하면 빈 문자열로 채우기
+                const newStudents = [...students];
+                newStudents.length = studentCount; // 크기 맞추기
+                for(let i = 0; i < studentCount; i++) {
+                    if(newStudents[i] === undefined) newStudents[i] = "";
+                }
+                setStudents(newStudents);
+                setStep(2);
+            };
+
+            // 2단계 -> 3단계 이동
+            const handleRosterComplete = () => {
+                // 이름이 비어있는지 확인
+                const emptyIndex = students.findIndex(name => !name.trim());
+                if (emptyIndex !== -1) {
+                    alert(`${emptyIndex + 1}번 학생의 이름을 입력해주세요.\n(랜덤 생성 버튼을 누르면 자동으로 채워집니다.)`);
+                    return;
+                }
+                
+                // 중복 이름 체크 (선택적 경고)
+                const uniqueNames = new Set(students.map(s => s.trim()));
+                if (uniqueNames.size !== students.length) {
+                    if (!confirm("중복된 이름이 있습니다. 그대로 진행하시겠습니까? (예: 동명이인)")) {
+                        return;
+                    }
+                }
+
+                setStep(3);
+                prepareSeats();
+            };
+
+            // 좌석 기본 세팅
+            const prepareSeats = () => {
+                const emptySeats = Array(totalSeats).fill(null);
+                setFinalSeats(emptySeats);
+                setDisplaySeats(emptySeats);
+                setIsRevealed(false);
+            };
+
+            // 이름 변경 핸들러
+            const handleNameChange = (index, value) => {
+                const newStudents = [...students];
+                newStudents[index] = value;
+                setStudents(newStudents);
+            };
+
+            // 랜덤 이름 채우기
+            const fillRandomNames = () => {
+                setStudents(generateRandomNames(studentCount));
+            };
+
+            // 자리 섞기 및 배치 애니메이션 로직
+            const startDraw = () => {
+                if (isShuffling) return;
+                
+                setIsShuffling(true);
+                setIsRevealed(false);
+
+                // 1. 실제 결과 미리 계산
+                const shuffledStudents = shuffleArray([...students]);
+                const seatLayout = Array(totalSeats).fill(null);
+                
+                // 앞에서부터 채우기 (빈 자리는 맨 뒤에 남음)
+                for(let i=0; i<shuffledStudents.length; i++) {
+                    seatLayout[i] = shuffledStudents[i];
+                }
+                
+                // 좌석도 랜덤하게 배치하려면 (빈자리도 랜덤) 아래 로직 사용
+                const randomSeatIndices = shuffleArray(Array.from({length: totalSeats}, (_, i) => i));
+                const finalRandomLayout = Array(totalSeats).fill(null);
+                for(let i=0; i<students.length; i++) {
+                    finalRandomLayout[randomSeatIndices[i]] = students[i];
+                }
+                setFinalSeats(finalRandomLayout);
+
+                // 2. 애니메이션 효과 (빠르게 랜덤 이름 보여주기)
+                let shuffles = 0;
+                const maxShuffles = 15; // 셔플 횟수
+                const shuffleInterval = setInterval(() => {
+                    const tempLayout = Array(totalSeats).fill(null);
+                    const tempShuffled = shuffleArray([...students]);
+                    const tempIndices = shuffleArray(Array.from({length: totalSeats}, (_, i) => i));
+                    
+                    for(let i=0; i<students.length; i++) {
+                        tempLayout[tempIndices[i]] = tempShuffled[i];
+                    }
+                    setDisplaySeats(tempLayout);
+                    
+                    shuffles++;
+                    if (shuffles >= maxShuffles) {
+                        clearInterval(shuffleInterval);
+                        setIsShuffling(false);
+                        setDisplaySeats(finalRandomLayout);
+                        setIsRevealed(true);
+                    }
+                }, 100);
+            };
+
+
+            return (
+                <div className="max-w-5xl mx-auto p-4 md:p-8">
+                    {/* Header */}
+                    <header className="text-center mb-10 mt-6">
+                        <div className="inline-flex items-center justify-center p-3 bg-indigo-600 text-white rounded-2xl mb-4 shadow-lg shadow-indigo-200">
+                            <i className="fa-solid fa-chair text-3xl"></i>
+                        </div>
+                        <h1 className="text-3xl md:text-4xl font-extrabold text-slate-800 tracking-tight">우리반 자리뽑기</h1>
+                        <p className="text-slate-500 mt-2 text-sm md:text-base">공정하고 재미있는 맞춤형 자리 배치기</p>
+                    </header>
+
+                    {/* Progress Steps */}
+                    <div className="flex items-center justify-center mb-12">
+                        <div className="flex items-center w-full max-w-2xl">
+                            <StepIndicator number="1" title="교실 설정" active={step === 1} completed={step > 1} />
+                            <StepLine active={step > 1} />
+                            <StepIndicator number="2" title="명단 입력" active={step === 2} completed={step > 2} />
+                            <StepLine active={step > 2} />
+                            <StepIndicator number="3" title="자리 배치" active={step === 3} completed={step > 3} />
+                        </div>
+                    </div>
+
+                    {/* Main Content Area */}
+                    <main className="bg-white rounded-3xl shadow-xl shadow-slate-200/50 p-6 md:p-10 border border-slate-100">
+                        
+                        {/* STEP 1: 설정 */}
+                        {step === 1 && (
+                            <div className="animate-fade-in max-w-md mx-auto">
+                                <h2 className="text-2xl font-bold mb-6 text-center text-slate-800">학급 정보를 설정해주세요</h2>
+                                
+                                <div className="space-y-6">
+                                    <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100">
+                                        <label className="block text-sm font-bold text-slate-700 mb-2">
+                                            <i className="fa-solid fa-users mr-2 text-indigo-500"></i>총 학생 수
+                                        </label>
+                                        <div className="flex items-center">
+                                            <input 
+                                                type="number" 
+                                                min="1" max="100"
+                                                value={studentCount}
+                                                onChange={(e) => setStudentCount(Number(e.target.value))}
+                                                className="w-full text-center text-2xl font-bold text-indigo-600 bg-white border-2 border-indigo-100 rounded-xl px-4 py-3 focus:outline-none focus:border-indigo-500 transition-colors"
+                                            />
+                                            <span className="ml-3 font-medium text-slate-600">명</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100">
+                                        <label className="block text-sm font-bold text-slate-700 mb-2">
+                                            <i className="fa-solid fa-table-columns mr-2 text-indigo-500"></i>분단(열) 수
+                                        </label>
+                                        <div className="flex items-center">
+                                            <input 
+                                                type="number" 
+                                                min="1" max="10"
+                                                value={cols}
+                                                onChange={(e) => setCols(Number(e.target.value))}
+                                                className="w-full text-center text-2xl font-bold text-indigo-600 bg-white border-2 border-indigo-100 rounded-xl px-4 py-3 focus:outline-none focus:border-indigo-500 transition-colors"
+                                            />
+                                            <span className="ml-3 font-medium text-slate-600">분단</span>
+                                        </div>
+                                        <p className="text-xs text-slate-400 mt-3 text-center">
+                                            {cols}분단으로 설정 시 자동으로 <span className="font-bold text-indigo-500">{rows}줄</span>로 계산됩니다.
+                                        </p>
+                                    </div>
+
+                                    <button 
+                                        onClick={handleSetupComplete}
+                                        className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-indigo-200 transition-all transform hover:-translate-y-1 active:translate-y-0 text-lg flex items-center justify-center gap-2"
+                                    >
+                                        다음으로 <i className="fa-solid fa-arrow-right"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* STEP 2: 명단 입력 */}
+                        {step === 2 && (
+                            <div className="animate-fade-in">
+                                <div className="flex flex-col md:flex-row justify-between items-center mb-8 gap-4">
+                                    <div>
+                                        <h2 className="text-2xl font-bold text-slate-800">학생 명단 입력</h2>
+                                        <p className="text-slate-500 text-sm mt-1">총 {studentCount}명의 이름을 입력해주세요.</p>
+                                    </div>
+                                    <div className="flex gap-2 w-full md:w-auto">
+                                        <button 
+                                            onClick={fillRandomNames}
+                                            className="flex-1 md:flex-none bg-emerald-100 hover:bg-emerald-200 text-emerald-700 font-bold py-2 px-4 rounded-lg transition-colors text-sm flex items-center justify-center gap-2 border border-emerald-200"
+                                        >
+                                            <i className="fa-solid fa-dice"></i> 랜덤 이름 채우기
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 max-h-[50vh] overflow-y-auto p-2">
+                                    {students.map((name, index) => (
+                                        <div key={index} className="relative group">
+                                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 w-5 text-right">{index + 1}</span>
+                                            <input
+                                                type="text"
+                                                value={name}
+                                                onChange={(e) => handleNameChange(index, e.target.value)}
+                                                placeholder="이름"
+                                                className="w-full pl-10 pr-3 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all text-sm font-medium text-slate-700"
+                                            />
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <div className="flex justify-between mt-8 pt-6 border-t border-slate-100 gap-4">
+                                    <button 
+                                        onClick={() => setStep(1)}
+                                        className="px-6 py-3 bg-white border-2 border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 hover:text-slate-800 transition-colors"
+                                    >
+                                        이전
+                                    </button>
+                                    <button 
+                                        onClick={handleRosterComplete}
+                                        className="flex-1 max-w-xs bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl shadow-lg shadow-indigo-200 transition-all transform hover:-translate-y-1 text-lg flex items-center justify-center gap-2"
+                                    >
+                                        자리 배치로 이동 <i className="fa-solid fa-arrow-right"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* STEP 3: 자리 배치 */}
+                        {step === 3 && (
+                            <div className="animate-fade-in flex flex-col h-full">
+                                <div className="flex justify-between items-center mb-6">
+                                    <div>
+                                        <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                                            <i className="fa-solid fa-map-location-dot text-indigo-500"></i> 자리 배치도
+                                        </h2>
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <button 
+                                            onClick={() => setStep(2)}
+                                            className="px-4 py-2 bg-white border border-slate-200 text-slate-600 text-sm font-bold rounded-lg hover:bg-slate-50 transition-colors"
+                                        >
+                                            명단 수정
+                                        </button>
+                                        <button 
+                                            onClick={startDraw}
+                                            disabled={isShuffling}
+                                            className={`px-5 py-2 text-white text-sm font-bold rounded-lg transition-all shadow-md flex items-center gap-2
+                                                ${isShuffling 
+                                                    ? 'bg-indigo-400 cursor-not-allowed' 
+                                                    : 'bg-indigo-600 hover:bg-indigo-700 hover:shadow-indigo-200 hover:-translate-y-0.5'}`}
+                                        >
+                                            <i className={`fa-solid ${isShuffling ? 'fa-spinner fa-spin' : 'fa-shuffle'}`}></i>
+                                            {isRevealed ? '다시 뽑기' : '자리 뽑기 시작'}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* 교실 컨테이너 */}
+                                <div className="flex-1 bg-slate-50 rounded-2xl p-4 md:p-8 border-2 border-slate-100 overflow-x-auto">
+                                    <div className="min-w-[600px]">
+                                        {/* 교탁 */}
+                                        <div className="flex justify-center mb-10">
+                                            <div className="bg-slate-700 text-white px-12 py-3 rounded-b-xl rounded-t-sm shadow-md font-bold tracking-widest relative">
+                                                교 탁
+                                                <div className="absolute top-0 left-1/2 -translate-x-1/2 w-16 h-1 bg-slate-500"></div>
+                                            </div>
+                                        </div>
+
+                                        {/* 책상 그리드 */}
+                                        <div 
+                                            className="grid gap-4 md:gap-6 justify-center" 
+                                            style={{
+                                                gridTemplateColumns: `repeat(${cols}, minmax(80px, 120px))`
+                                            }}
+                                        >
+                                            {displaySeats.map((student, index) => {
+                                                const isEmpty = student === null;
+                                                const isActualEmptySeat = isRevealed && isEmpty;
+                                                
+                                                return (
+                                                    <div 
+                                                        key={index}
+                                                        className={`
+                                                            seat-card aspect-[4/3] rounded-xl flex items-center justify-center p-2 relative
+                                                            ${!isRevealed && !isShuffling ? 'bg-white border-2 border-dashed border-slate-300' : ''}
+                                                            ${isShuffling ? 'bg-indigo-50 border-2 border-indigo-200 shadow-sm' : ''}
+                                                            ${isRevealed && !isEmpty ? 'bg-white border-2 border-indigo-500 shadow-md flip-in' : ''}
+                                                            ${isActualEmptySeat ? 'bg-slate-100 border border-slate-200' : ''}
+                                                        `}
+                                                        style={{
+                                                            animationDelay: isRevealed ? `${index * 0.02}s` : '0s'
+                                                        }}
+                                                    >
+                                                        {/* 책상 상단 디자인 포인트 */}
+                                                        {(!isEmpty || !isRevealed) && (
+                                                            <div className="absolute top-2 right-2 w-2 h-2 rounded-full bg-slate-200"></div>
+                                                        )}
+                                                        
+                                                        {/* 이름 텍스트 */}
+                                                        {isShuffling && (
+                                                            <span className="font-bold text-indigo-400 text-lg opacity-70">
+                                                                {student || '?'}
+                                                            </span>
+                                                        )}
+                                                        {isRevealed && !isEmpty && (
+                                                            <span className="font-black text-slate-800 text-xl md:text-2xl tracking-tight">
+                                                                {student}
+                                                            </span>
+                                                        )}
+                                                        {isRevealed && isEmpty && (
+                                                            <span className="text-slate-400 text-xs font-medium">
+                                                                빈 자리
+                                                            </span>
+                                                        )}
+                                                        {!isRevealed && !isShuffling && (
+                                                            <i className="fa-solid fa-chair text-slate-200 text-2xl"></i>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                {isRevealed && (
+                                    <div className="mt-6 text-center animate-bounce text-emerald-600 font-bold flex justify-center items-center gap-2">
+                                        <i className="fa-solid fa-party-horn"></i> 자리 배치가 완료되었습니다!
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </main>
+                </div>
+            );
+        }
+
+        // --- UI 컴포넌트: 진행 상태 인디케이터 ---
+        function StepIndicator({ number, title, active, completed }) {
+            return (
+                <div className="flex flex-col items-center relative z-10">
+                    <div className={`
+                        w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm transition-all duration-300
+                        ${active ? 'bg-indigo-600 text-white ring-4 ring-indigo-100 scale-110 shadow-lg' : ''}
+                        ${completed ? 'bg-emerald-500 text-white' : ''}
+                        ${!active && !completed ? 'bg-slate-100 text-slate-400 border-2 border-slate-200' : ''}
+                    `}>
+                        {completed ? <i className="fa-solid fa-check"></i> : number}
+                    </div>
+                    <span className={`
+                        absolute top-12 whitespace-nowrap text-xs font-bold transition-colors
+                        ${active ? 'text-indigo-600' : ''}
+                        ${completed ? 'text-emerald-500' : ''}
+                        ${!active && !completed ? 'text-slate-400' : ''}
+                    `}>
+                        {title}
+                    </span>
+                </div>
+            );
+        }
+
+        function StepLine({ active }) {
+            return (
+                <div className="flex-1 mx-2 relative top-[-10px] h-1 bg-slate-100 rounded">
+                    <div className={`absolute top-0 left-0 h-full bg-emerald-400 rounded transition-all duration-500 ease-in-out ${active ? 'w-full' : 'w-0'}`}></div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
